@@ -342,7 +342,7 @@ def check(api, now_dt):
 # ---------- Telegram: leitura de comandos ----------
 HELP = ("Use: comprei TICKER QTD a PRECO (ex.: comprei CSAN3 500 a 0,44; opcional: sair 2,65)\n"
         "Opção sua, sem alerta: comprei USIMW700 200 a 0,55 sair 5,90 alvo 5,00\n"
-        "vendi CODIGO [QTD] [a PRECO] · ajustar CODIGO alvo X sair Y · posicoes · resultados · bomdia")
+        "vendi CODIGO [QTD] [a PRECO] · ajustar CODIGO alvo X sair Y · posicoes · resultados · bomdia · agora CODIGO")
 
 EXTRA = {}   # comandos que disparam rotinas do main (ex.: 'bomdia' -> mensagem de abertura); preenchido pelo main
 
@@ -414,6 +414,86 @@ def cadastrar_propria(api, code, qty, price, today, stop=None, alvo=None, metade
     return msg + (aviso if pid else "")
 
 
+def cotacao_agora(api, ident, today):
+    """Comando 'agora CODIGO' (so leitura): preco atual da opcao (compra/venda/ultimo da brapi) e da acao.
+    Se o dado da opcao nao for de hoje, mostra tambem o valor estimado com a acao de agora (Black-Scholes, IV da brapi)."""
+    code = ident.upper()
+    if api is None:
+        return "Sem conexão com a brapi agora."
+    if re.match(r"^[A-Z]{4}\d{1,2}$", code):          # so a acao (ex.: agora PETR4)
+        t, m = code, None
+    else:
+        m = re.match(r"^([A-Z0-9]{4})([A-X])(\d{1,4})$", code)
+        if not m:
+            return "Use: agora PETRL445 (código da opção) ou agora PETR4"
+        ts = [x for x in config.UNIVERSE if x.startswith(m.group(1))]
+        t = ts[0] if ts else m.group(1) + "4"
+    px, ult = _last_price(api, t, today)
+    if not px:
+        return f"Não consegui a cotação de {t} agora. Tente de novo em alguns minutos."
+    var = ""
+    try:
+        d1 = [b for b in api.history(t, "5d", "1d") if datetime.fromtimestamp(b["date"], config_tz()).date() < today]
+        if d1:
+            v = (px / d1[-1]["close"] - 1) * 100
+            var = f" ({'+' if v >= 0 else '−'}{fmt(abs(v), 1)}% hoje)"
+    except Exception as e:
+        log.warning("agora var %s: %s", t, e)
+    hora = ult.strftime("%H:%M") if ult else ""
+    L_acao = f"{t}: {fmt(px)}{var}" + (f" · {hora}" if hora else "")
+    if m is None:
+        return L_acao
+    root, letra, dig = m.groups()
+    call = letra <= "L"
+    mes = (ord(letra) - ord("A")) % 12 + 1
+    side = "call" if call else "put"
+    serie = an_ = None; data_ch = exp_ = None
+    try:
+        exps = [e for e in api.expirations(t) if int(e[5:7]) == mes and e >= str(today)]
+        for e in sorted(exps):
+            data_ch, ch = api.chain(t, e, side=side)
+            serie = next((s for s in ch if (s.get("symbol") or "").upper() == code), None)
+            if serie:
+                exp_ = e
+                try:
+                    _, an = api.analytics(t, e, side=side)
+                    an_ = next((x for x in an if (x.get("symbol") or "").upper() == code), None)
+                except Exception:
+                    pass
+                break
+    except Exception as e:
+        log.warning("agora %s: %s", code, e)
+    if not serie:
+        return f"{code}: não achei a série na brapi.\n{L_acao}"
+    bid, ask, last = serie.get("bid") or 0, serie.get("ask") or 0, serie.get("close") or 0
+    partes = []
+    if bid: partes.append(f"compra {fmt(bid)}")
+    if ask: partes.append(f"venda {fmt(ask)}")
+    if last: partes.append(f"último {fmt(last)}")
+    L = [f"{'🟢' if call else '🔴'} {code}: " + (" | ".join(partes) if partes else "sem preço na brapi")]
+    hoje_ok = bool(data_ch) and str(data_ch)[:10] == str(today)
+    if data_ch and not hoje_ok:
+        try: dd = datetime.strptime(str(data_ch)[:10], "%Y-%m-%d").strftime("%d/%m")
+        except Exception: dd = str(data_ch)[:10]
+        L[0] += f" (dado de {dd})"
+        K = serie.get("strike")
+        iv = (an_ or {}).get("impliedVolatility")
+        if iv and iv > 3: iv /= 100.0
+        if K and exp_:
+            Tt = (datetime.strptime(exp_, "%Y-%m-%d").date() - today).days / 365.0
+            if not iv and (ask or last):
+                try:
+                    d1 = [b for b in api.history(t, "5d", "1d") if datetime.fromtimestamp(b["date"], config_tz()).date() < today]
+                    iv = implied_vol(call, ask or last, d1[-1]["close"], K, Tt + 1 / 365.0) if d1 else None
+                except Exception:
+                    iv = None
+            if iv:
+                intr = max(px - K, 0) if call else max(K - px, 0)
+                L.append(f"Estimado agora (pela ação): ~{fmt(max(bs(call, px, K, Tt, iv), intr))}")
+    L.append(L_acao)
+    return "\n".join(L)
+
+
 def ajustar(ident, stop=None, alvo=None, metade=None):
     """Troca os niveis (da acao) de uma posicao aberta, pelo codigo da opcao ou ticker. Zera os avisos ja dados dos niveis trocados."""
     ident = ident.upper()
@@ -475,6 +555,8 @@ def handle(text, today, api=None):
             if not m:
                 return HELP
             return close_position(_ticker_de(m.group(1)), int(m.group(2)) if m.group(2) else None, num(m.group(3)) if m.group(3) else None)
+        if w[0] in ("agora", "cotacao", "preco") and len(w) == 2:
+            return cotacao_agora(api, w[1], today)
         if w[0] in ("posicoes", "posicao"):
             return listar(api, today)
         if w[0] in ("balanco", "balancos"):
