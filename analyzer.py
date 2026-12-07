@@ -56,6 +56,12 @@ def analyze(ticker, daily, m15, now):
     if all(m["close"] > hi for m in last): direction, level = "long", hi
     elif all(m["close"] < lo for m in last): direction, level = "short", lo
     else: return None
+
+    # Descarte de alerta tardio: preço já andou demais do nível
+    dist_pct = abs(price - level) / level * 100
+    if dist_pct > config.LATE_PCT:
+        return None
+
     # volume: acumulado do dia vs media de 20d, ajustado pela fracao da sessao
     vol_today = sum(m.get("volume") or 0 for m in m_today)
     avg_vol = sum(d["volume"] for d in window if d.get("volume")) / max(1, sum(1 for d in window if d.get("volume")))
@@ -99,6 +105,9 @@ def explain(direction, daily, m15, now):
     if n < config.M15_CONFIRM_CLOSES:
         return f"{n} fecho(s) além do nível (precisa {config.M15_CONFIRM_CLOSES})"
     price = m_today[-1]["close"]
+    dist_pct = abs(price - level) / level * 100
+    if dist_pct > config.LATE_PCT:
+        return f"alerta tardio: já andou {dist_pct:.1f}% (máx {config.LATE_PCT}%)".replace(".", ",")
     vol_today = sum(m.get("volume") or 0 for m in m_today)
     avg_vol = sum(d["volume"] for d in window if d.get("volume")) / max(1, sum(1 for d in window if d.get("volume")))
     vr = vol_today / (avg_vol * session_fraction(now)) if avg_vol else 0
