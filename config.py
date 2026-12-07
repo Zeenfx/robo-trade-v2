@@ -40,10 +40,22 @@ TZ = "America/Sao_Paulo"
 # Regra B: IV nao bloqueia (so etiqueta). IV_GATE=true volta ao bloqueio Rank<=25 e Pct<=30 (regra A).
 IV_GATE = os.getenv("IV_GATE", "false").lower() == "true"
 ATR_TO_SIGMA = 0.8           # converte ATR D1 em desvio-padrao diario aproximado
-PAUSAR_PUTS = os.getenv("PAUSAR_PUTS", "1") == "1"   # 16/11: put pausado (1 alvo em 16; 5 anos sem vantagem); o sinal fica registrado e medido no placar, sem alerta. PAUSAR_PUTS=0 reativa
-FILTRO_MERCADO = os.getenv("FILTRO_MERCADO", "1") == "1"   # nao envia alerta quando o BOVA11 anda no mesmo sentido do sinal (teste de 09/11: alvo 9% a favor x 69% contra); o sinal fica registrado
+
+# === NOVAS REGRAS (dez/2026) ===
+PAUSAR_PUTS = os.getenv("PAUSAR_PUTS", "1") == "1"   # Puts pausados por padrao. PAUSAR_PUTS=0 reativa sem filtro extra
+
+# Condicoes para liberar PUT mesmo com PAUSAR_PUTS=True
+PUT_BOVA_QUEDA_MIN = float(os.getenv("PUT_BOVA_QUEDA_MIN", "-0.8"))     # BOVA11 precisa cair pelo menos 0.8%
+PUT_VOLUME_MIN = float(os.getenv("PUT_VOLUME_MIN", "1.8"))              # Volume minimo mais alto para PUT
+PUT_ROMPIMENTO_MIN_PCT = float(os.getenv("PUT_ROMPIMENTO_MIN_PCT", "1.2"))  # Fechamento pelo menos 1.2% abaixo do nivel
+
+# Filtro de mercado invertido
+FILTRO_MERCADO = os.getenv("FILTRO_MERCADO", "1") == "1"
+CALL_BOVA_MIN = float(os.getenv("CALL_BOVA_MIN", "-0.3"))   # CALL so se BOVA11 >= -0.3%
+PUT_BOVA_MAX = float(os.getenv("PUT_BOVA_MAX", "-0.6"))     # PUT so se BOVA11 <= -0.6%
+
 IBOV_ALERT_PCT = 5.0   # variacao do Ibovespa no dia (em %) a partir da qual o alerta traz aviso de dia atipico
-LATE_PCT = 2.0               # aviso de alerta tardio: preco ja passou mais que isso do nivel rompido
+LATE_PCT = float(os.getenv("LATE_PCT", "1.5"))               # descarta se o preco ja andou mais que isso do nivel rompido
 TIME_EXIT_DAYS = 10          # sugestao de saida: vencimento menos N dias
 IV_TAG_EXPENSIVE_RANK = 50   # Rank acima disso = cara (material de estudo: nao comprar com IV acima de 50)
 SHADOW = os.getenv("SHADOW", "true").lower() == "true"   # registra em segredo sinais das regras B/C de IV
@@ -69,8 +81,8 @@ IV_MAX_DTE = 70
 
 # --- Gatilho grafico ---
 BREAKOUT_LOOKBACK = 20       # rompimento de max/min dos ultimos N pregoes
-VR_MIN = float(os.getenv("VR_MIN", "1.2"))   # volume relativo minimo (ritmo do dia vs media 20d); 1,2x desde 04/11 (teste de 1 mes: melhor que 1,5x e 1,0x)
-M15_CONFIRM_CLOSES = 2       # fechamentos M15 consecutivos alem do nivel
+VR_MIN = float(os.getenv("VR_MIN", "1.6"))   # volume relativo minimo (subiu de 1.2 para 1.6)
+M15_CONFIRM_CLOSES = int(os.getenv("M15_CONFIRM_CLOSES", "3"))       # agora exige 3 fechamentos M15 consecutivos alem do nivel
 ATR_PERIOD = 14
 STOP_ATR_BUFFER = 0.5        # stop = nivel rompido -/+ 0.5 ATR
 MAX_STOP_ATR = 2.0           # descarta se stop > 2 ATR do preco
