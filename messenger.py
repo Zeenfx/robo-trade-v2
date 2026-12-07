@@ -43,6 +43,18 @@ def _send_one(text):
         return False
     return True
 
+def send_document(filename, data, caption=""):
+    """Envia um arquivo (bytes) pelo Telegram. Retorna True se o Telegram aceitou."""
+    if config.DRY_RUN or not (config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID):
+        log.info("[DRY_RUN] arquivo %s (%d bytes) %s", filename, len(data), caption)
+        return False
+    r = requests.post(f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendDocument",
+                      data={"chat_id": config.TELEGRAM_CHAT_ID, "caption": caption[:1000]}, files={"document": (filename, data)}, timeout=60)
+    if r.status_code != 200:
+        log.error("Telegram arquivo %s %s", r.status_code, r.text[:200])
+        return False
+    return True
+
 def fmt(x, n=2): return f"{x:,.{n}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 def _dm(iso):
