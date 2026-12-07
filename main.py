@@ -103,13 +103,14 @@ def job_intraday():
                 sem_dados.append(t)
                 if not exemplo:
                     exemplo = f"{t}: ultimo candle 15m = {ult.strftime('%d/%m %H:%M') if ult else 'nenhum'}"
-                continue  # sem pregao hoje (feriado) ou sem dados
+                continue
             analisados += 1
-            fecha = ult + timedelta(minutes=15)                  # candle de 15 min: o preco e o do fechamento dele
+            fecha = ult + timedelta(minutes=15)
             lags.append(max(0, (t0 - fecha).total_seconds() / 60))
-            s = analyzer.analyze(t, daily, m15, t0)
+            bov = _bova_pct(api, t0)
+            s = analyzer.analyze(t, daily, m15, t0, bova_change_pct=bov)
             if s and not database.already_alerted(str(t0.date()), t, s.direction):
-                s.asof = fecha.strftime("%H:%M")                  # horario do ultimo preco usado
+                s.asof = fecha.strftime("%H:%M")
                 sigs.append(s)
         except BrapiError as e:
             erros += 1
@@ -125,23 +126,17 @@ def job_intraday():
             opt, err = None, str(e)
         ruim, bloq, pausado = False, False, False
         mv = _mercado_no_sentido(bov, s.direction)
-        if opt:   # sem opcao liquida, com veredito RUIM ou com o mercado no mesmo sentido nao vira alerta: fica registrado e aparece no resumo das 18:30
+        if opt:
             msg = messenger.alert_msg(s, iv, opt, err, t0.date(), ibov, positions.contar_abertas(), mv)
             ruim = "❌ RUIM" in msg
             if ruim:
                 log.info("%s %s: veredito RUIM; fica para o resumo", s.ticker, s.direction)
-            elif config.FILTRO_MERCADO and mv is not None and mv > 0:
-                bloq = True
-                log.info("%s %s: BOVA11 %.1f%% no mesmo sentido; fica para o resumo", s.ticker, s.direction, mv)
-            elif config.PAUSAR_PUTS and s.direction == "short":
-                pausado = True   # put pausado (16/11): fica registrado e no placar, sem alerta
-                log.info("%s %s: put pausado; fica para o resumo e o placar", s.ticker, s.direction)
             else:
                 messenger.send(msg)
         else:
             log.info("%s %s: sinal sem opcao (%s); fica para o resumo", s.ticker, s.direction, err)
         database.save_alert(str(t0.date()), s.ticker, s.direction, t0.isoformat(), {"signal": s.dict(), "option": opt, "reason": err, "ruim": ruim, "bloq_mercado": bloq, "pausado": pausado, "mercado": mv, "iv": {"iv_rank": iv["iv_rank"], "iv_pct": iv["iv_pct"]}})
-        try:   # registra quais regras de IV (A/B/C) teriam aprovado este sinal, para comparar resultados depois
+        try:
             database.save_shadow(str(t0.date()), s.ticker, s.direction, t0.isoformat(), iv["iv"], iv["iv_rank"], iv["iv_pct"],
                                  iv_filter.iv_favoravel(iv["iv_rank"], iv["iv_pct"]), True, iv["iv_rank"] <= config.SHADOW_C_RANK_MAX, s.dict())
         except Exception as e:
@@ -158,12 +153,11 @@ def job_intraday():
         log.warning("Estatistica do ciclo nao gravada: %s", e)
     log.info("Intraday: %d na watchlist, %d analisados, %d sem dado de hoje, %d erros, %d sinais%s",
              len(wl), analisados, len(sem_dados), erros, len(sigs), f" | {exemplo}" if exemplo else "")
-    if config.SHADOW and config.IV_GATE:   # com a regra A ativa, procura tambem sinais fora da watchlist
+    if config.SHADOW and config.IV_GATE:
         try:
             job_shadow(api, t0, wl)
-        except Exception as e:   # o registro paralelo nunca pode atrapalhar o alerta real
+        except Exception as e:
             log.warning("Shadow falhou: %s", e)
-
 def job_shadow(api, t0, wl):
     """Roda a mesma deteccao de rompimento nos ativos fora da watchlist e grava (sem alertar) o que as regras B e C teriam enviado."""
     d = database.latest_status_date()
